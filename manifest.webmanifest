@@ -1,0 +1,14 @@
+{
+  "name": "タイポグラフィ日記",
+  "short_name": "日記",
+  "description": "写真でも文章でもなく、文字の組み方で日記をつける",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#15130f",
+  "theme_color": "#15130f",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no,maximum-scale=1">
+<title>タイポグラフィ日記</title>
+<meta name="theme-color" content="#15130f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=DotGothic16&family=Hachi+Maru+Pop&family=Kaisei+Decol&family=Reggae+One&family=RocknRoll+One&family=Shippori+Mincho:wght@400;700&family=Stick&family=Train+One&family=Yusei+Magic&family=Zen+Kaku+Gothic+New:wght@400;700;900&family=Zen+Old+Mincho:wght@400;700;900&display=swap">
+<style>
+:root{
+  --bg:#15130f; --fg:#efe9dc; --dim:#8d8778;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overscroll-behavior:none}
+body{
+  background:var(--bg);color:var(--fg);
+  font-family:"Zen Kaku Gothic New",-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+  -webkit-font-smoothing:antialiased;user-select:none;
+}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+
+.view{position:fixed;inset:0;display:none;flex-direction:column}
+.view.is-active{display:flex}
+
+.topbar{
+  flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;
+  padding:calc(var(--safe-t) + 10px) 14px 10px;gap:12px;
+}
+.topbar h1{margin:0;font-size:17px;font-weight:500;letter-spacing:.18em}
+.tb-btn{
+  min-width:44px;height:44px;display:grid;place-items:center;
+  font-size:15px;letter-spacing:.08em;color:var(--fg);border-radius:22px;padding:0 10px;
+}
+.tb-btn:active{background:rgba(255,255,255,.08)}
+.tb-btn.ghost{color:var(--dim)}
+.tb-title{font-size:13px;color:var(--dim);letter-spacing:.1em;font-variant-numeric:tabular-nums}
+
+.grid{
+  flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
+  padding:2px 6px calc(var(--safe-b) + 96px);align-content:start;
+}
+@media (min-width:560px){.grid{grid-template-columns:repeat(4,1fr)}}
+@media (min-width:820px){.grid{grid-template-columns:repeat(6,1fr)}}
+.cell{position:relative;aspect-ratio:3/4;overflow:hidden;border-radius:3px;background:#000;padding:0}
+.cell:active{opacity:.7}
+.month-sep{
+  grid-column:1/-1;padding:22px 4px 8px;font-size:11px;color:var(--dim);
+  letter-spacing:.22em;font-variant-numeric:tabular-nums;
+}
+.empty{
+  position:absolute;inset:0;display:grid;place-content:center;text-align:center;
+  color:var(--dim);font-size:13px;line-height:2.2;letter-spacing:.12em;pointer-events:none;
+}
+
+.card{
+  position:relative;width:360px;height:480px;overflow:hidden;transform-origin:0 0;
+}
+/* 位置は left/top ではなく transform で与える。
+   left を起点にすると「left からカード端まで」が折り返し幅になり、
+   同じ文字でも置いた場所によって横幅が変わってしまうため */
+/* 折り返しはしない。行が変わるのは書いた人が改行したときだけ */
+.card .tx{
+  position:absolute;left:0;top:0;margin:0;white-space:pre;
+  line-height:1.55;letter-spacing:.04em;
+}
+.card .tx.v{writing-mode:vertical-rl;line-height:1.7}
+.card .tx.placeholder{opacity:.3}
+/* 編集中のカードだけに出る目印。サムネイルと閲覧には出ない */
+.card .tx.sel{outline:1px dashed currentColor;outline-offset:7px;z-index:2}
+.card .tx.sel.editing{outline-style:solid}
+.card .stamp{
+  position:absolute;right:14px;bottom:12px;font-size:9px;letter-spacing:.2em;opacity:.45;
+  font-family:"Stick",monospace;font-variant-numeric:tabular-nums;
+}
+.thumb{position:absolute;inset:0;pointer-events:none}
+.thumb .card{position:absolute;top:0;left:0}
+
+.stage-wrap{flex:1 1 auto;position:relative;min-height:0}
+#stage{box-shadow:0 12px 40px rgba(0,0,0,.55);border-radius:2px;touch-action:none;position:absolute;left:50%;top:50%}
+/* IME用の見えない入力欄。カード中央に居るのでタップを奪わせない */
+.ghost-input{position:fixed;opacity:0;width:1px;height:1px;top:50%;left:50%;border:0;padding:0;pointer-events:none}
+
+.dock{
+  flex:0 0 auto;padding:8px 0 calc(var(--safe-b) + 10px);
+  background:linear-gradient(to top,rgba(0,0,0,.5),transparent);
+}
+.strip{
+  display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x proximity;
+  padding:4px 14px 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+}
+.strip::-webkit-scrollbar{display:none}
+.chip{
+  flex:0 0 auto;scroll-snap-align:center;width:52px;height:52px;border-radius:26px;
+  display:grid;place-items:center;font-size:23px;line-height:1;
+  background:rgba(255,255,255,.05);border:1px solid transparent;transition:.15s;
+}
+.chip.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.5)}
+.swatch{
+  flex:0 0 auto;scroll-snap-align:center;width:38px;height:38px;border-radius:19px;
+  display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);transition:.15s;
+}
+.swatch.on{transform:scale(1.14);border-color:#fff}
+.swatch i{width:13px;height:13px;border-radius:7px;display:block}
+.tools{display:flex;justify-content:center;gap:5px;padding:2px 8px 0;flex-wrap:wrap}
+.tool{
+  padding:8px 11px;border-radius:18px;font-size:11px;letter-spacing:.06em;color:var(--dim);
+  background:rgba(255,255,255,.05);white-space:nowrap;
+}
+.tool.on{color:var(--fg);background:rgba(255,255,255,.16)}
+.tool.add{color:var(--fg);background:rgba(255,255,255,.12)}
+.tool:active{transform:scale(.94)}
+.hint{
+  text-align:center;font-size:10px;color:var(--dim);letter-spacing:.08em;
+  padding:8px 14px 0;min-height:24px;line-height:1.6;
+}
+
+.pager{
+  flex:1 1 auto;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;min-height:0;
+}
+.pager::-webkit-scrollbar{display:none}
+.page{flex:0 0 100%;scroll-snap-align:center;position:relative}
+.viewer-bar{
+  flex:0 0 auto;display:flex;justify-content:center;gap:10px;
+  padding:10px 14px calc(var(--safe-b) + 14px);
+}
+.vbtn{padding:10px 20px;border-radius:22px;background:rgba(255,255,255,.07);font-size:13px;letter-spacing:.1em}
+.vbtn.danger{color:#e08a8a}
+.vbtn.danger.armed{background:#7a2b2b;color:#fff}
+
+.fab{
+  position:fixed;right:20px;bottom:calc(var(--safe-b) + 22px);
+  width:60px;height:60px;border-radius:30px;background:var(--fg);color:var(--bg);
+  font-size:28px;display:grid;place-items:center;box-shadow:0 8px 28px rgba(0,0,0,.5);
+}
+.fab:active{transform:scale(.93)}
+.toast{
+  position:fixed;left:50%;bottom:calc(var(--safe-b) + 100px);transform:translateX(-50%);
+  background:rgba(255,255,255,.92);color:#15130f;padding:9px 18px;border-radius:20px;
+  font-size:12px;letter-spacing:.08em;opacity:0;transition:.25s;pointer-events:none;
+}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<section id="view-grid" class="view is-active">
+  <header class="topbar">
+    <h1>日記</h1>
+    <span id="count" class="tb-title"></span>
+  </header>
+  <div id="grid" class="grid"></div>
+  <p id="empty" class="empty">まだ一枚もありません<br>＋ から書きはじめる</p>
+  <button id="btn-new" class="fab" aria-label="新規">＋</button>
+</section>
+
+<section id="view-editor" class="view">
+  <header class="topbar">
+    <button id="btn-cancel" class="tb-btn ghost">やめる</button>
+    <span id="editor-date" class="tb-title"></span>
+    <button id="btn-save" class="tb-btn">とじる</button>
+  </header>
+  <div id="stage-wrap" class="stage-wrap">
+    <div id="stage" class="card"></div>
+  </div>
+  <div class="dock">
+    <div id="fontstrip" class="strip"></div>
+    <div id="palette" class="strip" style="justify-content:center;padding-bottom:4px"></div>
+    <div class="tools">
+      <button id="t-add" class="tool add">＋ことば</button>
+      <button id="t-vertical" class="tool">縦書き</button>
+      <button id="t-weight" class="tool">太く</button>
+      <button id="t-del" class="tool">けす</button>
+      <button id="t-stamp" class="tool">日付</button>
+    </div>
+    <div id="hint" class="hint"></div>
+  </div>
+  <textarea id="ghost" class="ghost-input" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+</section>
+
+<section id="view-viewer" class="view">
+  <header class="topbar">
+    <button id="btn-back" class="tb-btn ghost">もどる</button>
+    <span id="viewer-date" class="tb-title"></span>
+    <span class="tb-btn" style="opacity:0">.</span>
+  </header>
+  <div id="pager" class="pager"></div>
+  <div class="viewer-bar">
+    <button id="btn-edit" class="vbtn">なおす</button>
+    <button id="btn-del" class="vbtn danger">すてる</button>
+  </div>
+</section>
+
+<div id="toast" class="toast"></div>
+
+<script>
+'use strict';
+var SW = 360, SH = 480;
+function $(s){ return document.querySelector(s); }
+
+var FONTS = [
+  {f:'"Zen Old Mincho",serif',           w:400, s:'明'},
+  {f:'"Shippori Mincho",serif',          w:400, s:'蜩'},
+  {f:'"Zen Kaku Gothic New",sans-serif', w:400, s:'角'},
+  {f:'"Kaisei Decol",serif',             w:400, s:'飾'},
+  {f:'"RocknRoll One",sans-serif',       w:400, s:'丸'},
+  {f:'"Yusei Magic",sans-serif',         w:400, s:'筆'},
+  {f:'"Hachi Maru Pop",cursive',         w:400, s:'ぽ'},
+  {f:'"DotGothic16",sans-serif',         w:400, s:'点'},
+  {f:'"Stick",sans-serif',               w:400, s:'棒'},
+  {f:'"Dela Gothic One",sans-serif',     w:400, s:'極'},
+  {f:'"Reggae One",cursive',             w:400, s:'雷'},
+  {f:'"Train One",cursive',              w:400, s:'汽'}
+];
+var THEMES = [
+  {bg:'#12110f', fg:'#efe9dc'},
+  {bg:'#f6f2e9', fg:'#1b1a18'},
+  {bg:'#e9e3d8', fg:'#8c2f2f'},
+  {bg:'#0f1c2e', fg:'#c6d7ea'},
+  {bg:'#f2ece2', fg:'#3a5a40'},
+  {bg:'#1b1a18', fg:'#c8a24a'},
+  {bg:'#fbf2f4', fg:'#a9587a'},
+  {bg:'#2b2118', fg:'#e2c4a2'}
+];
+var KEY = 'typo-diary/v1';
+var HINT_DEFAULT = 'タップで選ぶ・もう一度で書く・ドラッグで動かす・つまんで大きさと傾き';
+var PLACEHOLDER = 'ことば';
+
+/* ---------- store ---------- */
+var entries = [];
+
+// 1枚に単語を何個でも置けるようにした際の旧データ(1枚=1単語)の読み替え
+function migrate(e){
+  if(e && e.items) return e;
+  return {
+    id: e.id, ts: e.ts, theme: e.theme || 0, stamp: e.stamp !== false,
+    items: [{
+      text: e.text || '', font: e.font || 0, size: e.size || 34,
+      x: e.x != null ? e.x : .5, y: e.y != null ? e.y : .5,
+      rot: e.rot || 0, vertical: !!e.vertical, bold: !!e.bold
+    }]
+  };
+}
+function load(){
+  try { entries = JSON.parse(localStorage.getItem(KEY) || '[]').map(migrate); }
+  catch(e){ entries = []; }
+  entries.sort(function(a,b){ return b.ts - a.ts; });
+}
+function save(){
+  try { localStorage.setItem(KEY, JSON.stringify(entries)); }
+  catch(e){ toast('保存できませんでした'); }
+}
+function newItem(x, y){
+  return {text:'', font:0, size:34, x:x != null ? x : .5, y:y != null ? y : .5,
+          rot:0, vertical:false, bold:false};
+}
+function newEntry(){
+  return {
+    id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2,6),
+    ts: Date.now(), theme: 0, stamp: true, items: [newItem()]
+  };
+}
+
+/* ---------- card ---------- */
+function styleItem(el, it, selected, editing){
+  el.textContent = it.text || PLACEHOLDER;
+  el.className = 'tx'
+    + (it.vertical ? ' v' : '')
+    + (it.text ? '' : ' placeholder')
+    + (selected ? ' sel' : '')
+    + (selected && editing ? ' editing' : '');
+  // 中心を (x,y) へ運んでから、その中心を軸に回す
+  el.style.transform = 'translate(' + (it.x * SW) + 'px,' + (it.y * SH) + 'px)'
+    + ' translate(-50%,-50%) rotate(' + it.rot + 'deg)';
+  el.style.fontFamily = FONTS[it.font].f;
+  el.style.fontWeight = it.bold ? 700 : FONTS[it.font].w;
+  el.style.fontSize = it.size + 'px';
+}
+// sel < 0 なら目印なし (サムネイル・閲覧)
+function renderCard(card, e, sel, editing){
+  var th = THEMES[e.theme];
+  card.style.background = th.bg;
+  card.style.color = th.fg;
+  var old = card.querySelectorAll('.tx');
+  for(var i = 0; i < old.length; i++) old[i].remove();
+  e.items.forEach(function(it, i){
+    var el = document.createElement('div');
+    el.dataset.i = i;
+    styleItem(el, it, sel === i, editing);
+    card.appendChild(el);
+  });
+  var st = card.querySelector('.stamp');
+  if(e.stamp){
+    if(!st){ st = document.createElement('div'); st.className = 'stamp'; card.appendChild(st); }
+    st.textContent = stampOf(e.ts);
+  } else if(st){ st.remove(); }
+}
+function newCard(e){
+  var c = document.createElement('div');
+  c.className = 'card';
+  renderCard(c, e, -1, false);
+  return c;
+}
+function pad(n){ return String(n).padStart(2,'0'); }
+function stampOf(ts){ var d = new Date(ts); return d.getFullYear() + '.' + pad(d.getMonth()+1) + '.' + pad(d.getDate()); }
+function monthOf(ts){ var d = new Date(ts); return d.getFullYear() + '年 ' + (d.getMonth()+1) + '月'; }
+
+function show(id){
+  var vs = document.querySelectorAll('.view');
+  for(var i=0;i<vs.length;i++) vs[i].classList.toggle('is-active', vs[i].id === id);
+}
+
+/* ---------- grid ---------- */
+function renderGrid(){
+  var g = $('#grid');
+  g.textContent = '';
+  $('#empty').style.display = entries.length ? 'none' : 'grid';
+  $('#count').textContent = entries.length ? entries.length + '枚' : '';
+  var lastMonth = '';
+  entries.forEach(function(e, i){
+    var m = monthOf(e.ts);
+    if(m !== lastMonth){
+      var sep = document.createElement('div');
+      sep.className = 'month-sep';
+      sep.textContent = m;
+      g.appendChild(sep);
+      lastMonth = m;
+    }
+    var cell = document.createElement('button');
+    cell.className = 'cell';
+    cell.style.background = THEMES[e.theme].bg;
+    var holder = document.createElement('div');
+    holder.className = 'thumb';
+    holder.appendChild(newCard(e));
+    cell.appendChild(holder);
+    cell.addEventListener('click', function(){ openViewer(i); });
+    g.appendChild(cell);
+  });
+  requestAnimationFrame(fitThumbs);
+}
+function fitThumbs(){
+  var ts = document.querySelectorAll('.thumb');
+  for(var i=0;i<ts.length;i++){
+    var w = ts[i].clientWidth;
+    if(!w) continue;
+    ts[i].firstChild.style.transform = 'scale(' + (w / SW) + ')';
+  }
+}
+window.addEventListener('resize', function(){ fitThumbs(); fitStage(); });
+
+/* ---------- editor ---------- */
+var cur = null, curIndex = -1, sel = 0;
+var stage = $('#stage'), ghost = $('#ghost');
+
+function item(){ return cur.items[sel]; }
+// 編集中かどうかは自前で持つ。activeElement はウィンドウが非アクティブだと当てにならない
+var edMode = false;
+function editing(){ return edMode; }
+function endEdit(){
+  if(!edMode) return;
+  edMode = false;
+  ghost.blur();
+  syncEditor(false);
+}
+
+function openEditor(e, index){
+  cur = JSON.parse(JSON.stringify(e));
+  curIndex = index;
+  sel = 0;
+  $('#editor-date').textContent = stampOf(cur.ts);
+  buildStrips();
+  syncEditor();
+  show('view-editor');
+  requestAnimationFrame(function(){
+    fitStage();
+    scrollFontIntoView();
+  });
+}
+// isEditing を省いたときは現在のフォーカスから判断する。
+// blur 直後など activeElement が当てにならない場面では明示して呼ぶ
+function syncEditor(isEditing){
+  var ed = isEditing != null ? isEditing : editing();
+  renderCard(stage, cur, sel, ed);
+  mark('#fontstrip .chip', item().font);
+  mark('#palette .swatch', cur.theme);
+  $('#t-vertical').classList.toggle('on', item().vertical);
+  $('#t-weight').classList.toggle('on', item().bold);
+  $('#t-stamp').classList.toggle('on', cur.stamp);
+  if(!ed) hint(cur.items.length > 1
+    ? HINT_DEFAULT + '（' + cur.items.length + 'つ）'
+    : HINT_DEFAULT);
+}
+function mark(selector, idx){
+  var ns = document.querySelectorAll(selector);
+  for(var i=0;i<ns.length;i++) ns[i].classList.toggle('on', i === idx);
+}
+function scrollFontIntoView(){
+  var chip = document.querySelectorAll('#fontstrip .chip')[item().font];
+  if(chip && chip.scrollIntoView) chip.scrollIntoView({inline:'center', block:'nearest'});
+}
+function fitStage(){
+  var wrap = $('#stage-wrap');
+  if(wrap.clientWidth){
+    // 画面が広いPCでカードが間延びしないよう上限を置く
+    var s = Math.min((wrap.clientWidth - 40) / SW, (wrap.clientHeight - 16) / SH, 1.35);
+    stage.style.transform = 'scale(' + s + ')';
+    stage.style.marginLeft = (-SW * s / 2) + 'px';
+    stage.style.marginTop = (-SH * s / 2) + 'px';
+    stage.dataset.scale = s;
+  }
+  var pages = document.querySelectorAll('#pager .page');
+  for(var i=0;i<pages.length;i++){
+    var p = pages[i], c = p.firstChild;
+    if(!p.clientWidth) continue;
+    var ps = Math.min((p.clientWidth - 32) / SW, (p.clientHeight - 16) / SH, 1.35);
+    c.style.position = 'absolute'; c.style.left = '50%'; c.style.top = '50%';
+    c.style.transform = 'scale(' + ps + ')';
+    c.style.marginLeft = (-SW * ps / 2) + 'px';
+    c.style.marginTop = (-SH * ps / 2) + 'px';
+  }
+}
+function buildStrips(){
+  var fs = $('#fontstrip');
+  if(!fs.childElementCount){
+    FONTS.forEach(function(f, i){
+      var b = document.createElement('button');
+      b.className = 'chip';
+      b.style.fontFamily = f.f;
+      b.textContent = f.s;
+      b.addEventListener('click', function(){ item().font = i; syncEditor(); haptic(); });
+      fs.appendChild(b);
+    });
+  }
+  var pl = $('#palette');
+  if(!pl.childElementCount){
+    THEMES.forEach(function(t, i){
+      var b = document.createElement('button');
+      b.className = 'swatch';
+      b.style.background = t.bg;
+      b.innerHTML = '<i style="background:' + t.fg + '"></i>';
+      b.addEventListener('click', function(){ cur.theme = i; syncEditor(); haptic(); });
+      pl.appendChild(b);
+    });
+  }
+}
+
+/* --- 単語の追加・削除 --- */
+// 既にある語と重ならない置き場所を探す
+function freeSpot(x, y){
+  for(var k = 0; k < 16; k++){
+    x = clamp(x, .12, .88);
+    y = clamp(y, .12, .88);
+    var taken = cur.items.some(function(it){
+      return Math.abs(it.x - x) < .13 && Math.abs(it.y - y) < .11;
+    });
+    if(!taken) return {x: x, y: y};
+    y += .13;
+    if(y > .88){ y = .16; x += .22; }
+    if(x > .88){ x = .18; }
+  }
+  return {x: x, y: y};
+}
+function addItem(){
+  // 直前の語の下へ。埋まっていたら下、それも埋まっていたら隣の列へずらす
+  var prev = item();
+  var spot = freeSpot(prev.x, prev.y + .2);
+  var it = newItem(spot.x, spot.y);
+  it.font = prev.font;
+  // 基準は常に1語目。足すたびに小さくなっていかないように
+  it.size = Math.max(20, Math.round(cur.items[0].size * .7));
+  it.vertical = prev.vertical;
+  cur.items.push(it);
+  sel = cur.items.length - 1;
+  syncEditor();
+  haptic();
+  focusText();
+}
+function delItem(){
+  if(cur.items.length > 1){
+    cur.items.splice(sel, 1);
+    sel = Math.max(0, sel - 1);
+  } else {
+    cur.items[0] = newItem();
+  }
+  endEdit();
+  syncEditor(false);
+  scrollFontIntoView();
+  haptic();
+}
+
+/* --- text input --- */
+function focusText(){
+  edMode = true;
+  ghost.value = item().text;
+  ghost.focus();
+  renderCard(stage, cur, sel, true);
+  hint('書けたらカードの余白をタップ');
+}
+ghost.addEventListener('input', function(){
+  item().text = ghost.value;
+  var el = stage.querySelector('.tx[data-i="' + sel + '"]');
+  if(el) styleItem(el, item(), true, true);
+});
+// 端末側でキーボードを閉じられた場合もここに来る
+ghost.addEventListener('blur', function(){ edMode = false; syncEditor(false); });
+
+/* --- gestures --- */
+var pts = {}, ptsOrder = [], base = null, moved = 0, downAt = 0, downOn = -1, downWasSel = false;
+function pointerList(){
+  return ptsOrder.map(function(id){ return pts[id]; }).filter(Boolean);
+}
+function hitIndex(ev){
+  var t = ev.target;
+  if(t && t.classList && t.classList.contains('tx')) return +t.dataset.i;
+  // 字の隙間や際どい縁を掴んでも取り逃さないよう、選んである単語だけ判定を広げる
+  var el = stage.querySelector('.tx[data-i="' + sel + '"]');
+  if(el){
+    var r = el.getBoundingClientRect(), m = 20;
+    if(ev.clientX >= r.left - m && ev.clientX <= r.right + m &&
+       ev.clientY >= r.top - m && ev.clientY <= r.bottom + m) return sel;
+  }
+  return -1;
+}
+stage.addEventListener('pointerdown', function(ev){
+  ev.preventDefault();
+  stage.setPointerCapture(ev.pointerId);
+  var hit = hitIndex(ev);
+  if(ptsOrder.length === 0){
+    downOn = hit;
+    // 既に選んである単語を叩いたときだけ、指を離した時点で書きはじめる
+    downWasSel = (hit >= 0 && hit === sel && !editing());
+    // 触れた単語をそのまま操作対象にする
+    if(hit >= 0 && hit !== sel){
+      endEdit();
+      sel = hit;
+      syncEditor(false);
+      scrollFontIntoView();
+    }
+  }
+  if(!pts[ev.pointerId]) ptsOrder.push(ev.pointerId);
+  pts[ev.pointerId] = {x: ev.clientX, y: ev.clientY};
+  moved = 0; downAt = Date.now();
+  base = snapshot();
+});
+stage.addEventListener('pointermove', function(ev){
+  var p = pts[ev.pointerId];
+  if(!p || !base) return;
+  moved += Math.abs(ev.clientX - p.x) + Math.abs(ev.clientY - p.y);
+  p.x = ev.clientX; p.y = ev.clientY;
+  var sc = parseFloat(stage.dataset.scale) || 1;
+  var arr = pointerList();
+  var it = item();
+  if(arr.length === 1 && base.p0){
+    if(downOn < 0) return;   // 余白からのドラッグでは動かさない
+    it.x = clamp(base.x + (arr[0].x - base.p0.x) / (SW * sc), .06, .94);
+    it.y = clamp(base.y + (arr[0].y - base.p0.y) / (SH * sc), .06, .94);
+  } else if(arr.length >= 2 && base.d0){
+    var d = dist(arr[0], arr[1]), a = ang(arr[0], arr[1]);
+    it.size = clamp(Math.round(base.size * d / base.d0), 10, 170);
+    it.rot = Math.round(base.rot + (a - base.a0));
+  }
+  var el = stage.querySelector('.tx[data-i="' + sel + '"]');
+  if(el) styleItem(el, it, true, editing());
+});
+function endPointer(ev){
+  if(!pts[ev.pointerId]) return;
+  delete pts[ev.pointerId];
+  ptsOrder = ptsOrder.filter(function(id){ return id !== ev.pointerId; });
+  if(ptsOrder.length === 0){
+    base = null;
+    if(moved < 10 && Date.now() - downAt < 400){
+      if(editing()) endEdit();
+      else if(downWasSel) focusText();   // 選んである単語をもう一度叩くと書ける
+    }
+    downOn = -1; downWasSel = false;
+  } else {
+    base = snapshot();
+  }
+}
+stage.addEventListener('pointerup', endPointer);
+stage.addEventListener('pointercancel', endPointer);
+function snapshot(){
+  var arr = pointerList(), it = item();
+  var s = {x: it.x, y: it.y, size: it.size, rot: it.rot,
+           p0: arr[0] ? {x: arr[0].x, y: arr[0].y} : null};
+  if(arr.length >= 2){ s.d0 = dist(arr[0], arr[1]); s.a0 = ang(arr[0], arr[1]); }
+  return s;
+}
+function dist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+function ang(a,b){ return Math.atan2(b.y-a.y, b.x-a.x) * 180 / Math.PI; }
+function clamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
+
+$('#t-add').addEventListener('click', addItem);
+$('#t-del').addEventListener('click', delItem);
+$('#t-vertical').addEventListener('click', function(){ item().vertical = !item().vertical; syncEditor(); haptic(); });
+$('#t-weight').addEventListener('click', function(){ item().bold = !item().bold; syncEditor(); haptic(); });
+$('#t-stamp').addEventListener('click', function(){ cur.stamp = !cur.stamp; syncEditor(); haptic(); });
+
+$('#btn-new').addEventListener('click', function(){ openEditor(newEntry(), -1); });
+$('#btn-cancel').addEventListener('click', function(){ endEdit(); cur = null; show('view-grid'); });
+$('#btn-save').addEventListener('click', function(){
+  endEdit();
+  cur.items = cur.items.filter(function(it){ return it.text.trim(); });
+  if(!cur.items.length){ cur = null; show('view-grid'); toast('白紙のまま閉じました'); return; }
+  if(curIndex >= 0) entries[curIndex] = cur;
+  else entries.unshift(cur);
+  entries.sort(function(a,b){ return b.ts - a.ts; });
+  save(); renderGrid(); show('view-grid');
+  cur = null;
+});
+
+/* ---------- viewer ---------- */
+var viewIndex = 0;
+function openViewer(i){
+  viewIndex = i;
+  var pager = $('#pager');
+  pager.textContent = '';
+  entries.forEach(function(e){
+    var pg = document.createElement('div');
+    pg.className = 'page';
+    pg.appendChild(newCard(e));
+    pager.appendChild(pg);
+  });
+  show('view-viewer');
+  requestAnimationFrame(function(){
+    fitStage();
+    pager.scrollLeft = i * pager.clientWidth;
+    updateViewerDate();
+  });
+}
+$('#pager').addEventListener('scroll', function(){
+  var p = $('#pager');
+  if(!p.clientWidth) return;
+  var i = Math.round(p.scrollLeft / p.clientWidth);
+  if(i !== viewIndex && entries[i]){ viewIndex = i; updateViewerDate(); disarm(); }
+});
+function updateViewerDate(){
+  var e = entries[viewIndex];
+  $('#viewer-date').textContent = e ? stampOf(e.ts) : '';
+}
+$('#btn-back').addEventListener('click', function(){ disarm(); show('view-grid'); });
+$('#btn-edit').addEventListener('click', function(){ openEditor(entries[viewIndex], viewIndex); });
+var armed = false;
+function disarm(){
+  armed = false;
+  $('#btn-del').classList.remove('armed');
+  $('#btn-del').textContent = 'すてる';
+}
+$('#btn-del').addEventListener('click', function(){
+  if(!armed){
+    armed = true;
+    $('#btn-del').classList.add('armed');
+    $('#btn-del').textContent = 'ほんとうに？';
+    haptic();
+    return;
+  }
+  entries.splice(viewIndex, 1);
+  save(); renderGrid(); disarm();
+  if(!entries.length){ show('view-grid'); return; }
+  openViewer(Math.min(viewIndex, entries.length - 1));
+});
+
+/* ---------- misc ---------- */
+var toastTimer = 0;
+function toast(msg){
+  var t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.classList.remove('show'); }, 1600);
+}
+function hint(msg){ $('#hint').textContent = msg; }
+function haptic(){ if(navigator.vibrate) navigator.vibrate(8); }
+
+document.addEventListener('gesturestart', function(e){ e.preventDefault(); });
+load();
+renderGrid();
+if('serviceWorker' in navigator && location.protocol.indexOf('http') === 0){
+  navigator.serviceWorker.register('sw.js').catch(function(){});
+}
+</script>
+</body>
+</html>
