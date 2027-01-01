@@ -25,13 +25,16 @@ const MIME = {
 };
 
 http.createServer(function(req, res){
-  const urlPath = decodeURIComponent(req.url.split('?')[0]);
-  const file = path.join(root, urlPath === '/' ? 'index.html' : urlPath);
-  // root の外へ出る要求は弾く
-  if(!file.startsWith(root)){
+  let urlPath;
+  try { urlPath = decodeURIComponent(req.url.split('?')[0]); }
+  catch { res.writeHead(400); return res.end('bad request'); }
+  const asset = urlPath === '/' ? 'index.html' : urlPath.slice(1);
+  // LAN に公開するのはアプリの静的資産のみ。.git 等のローカルファイルは出さない。
+  if(!['index.html','sw.js','icon.svg','manifest.webmanifest'].includes(asset)){
     res.writeHead(403, {'Content-Type': 'text/plain'});
     return res.end('forbidden');
   }
+  const file = path.join(root, asset);
   fs.readFile(file, function(err, buf){
     const from = (req.socket.remoteAddress || '').replace('::ffff:', '');
     console.log(new Date().toTimeString().slice(0,8), from, req.method, urlPath, err ? 404 : 200);

@@ -1,4 +1,4 @@
-const CACHE = 'typo-diary-v2';
+const CACHE = 'typo-diary-v3';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
@@ -8,7 +8,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(ks => Promise.all(ks.filter(k => /^typo-diary-v[0-9]+$/.test(k) && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -21,23 +21,23 @@ self.addEventListener('fetch', e => {
 
   // 自前のファイルはネットワーク優先。開発中の更新がそのまま反映される。
   // オフライン時だけキャッシュに落ちる。
-  if (sameOrigin) {
+  if (sameOrigin && url.pathname.startsWith(new URL('./', self.registration.scope).pathname)) {
     e.respondWith(
       fetch(req).then(res => {
         const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(req, copy));
+        if (res.ok || res.type === 'opaque') caches.open(CACHE).then(c => c.put(req, copy));
         return res;
-      }).catch(() => caches.match(req).then(hit => hit || caches.match('./index.html')))
+      }).catch(() => caches.open(CACHE).then(c => c.match(req).then(hit => hit || (req.mode === 'navigate' ? c.match('./index.html') : Response.error()))))
     );
     return;
   }
 
   // フォントは重いのでキャッシュ優先
-  if (url.host.endsWith('gstatic.com') || url.host.endsWith('googleapis.com')) {
+  if (url.hostname === 'fonts.gstatic.com' || url.hostname === 'fonts.googleapis.com') {
     e.respondWith(
-      caches.match(req).then(hit => hit || fetch(req).then(res => {
+      caches.open(CACHE).then(c => c.match(req)).then(hit => hit || fetch(req).then(res => {
         const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(req, copy));
+        if (res.ok || res.type === 'opaque') caches.open(CACHE).then(c => c.put(req, copy));
         return res;
       }))
     );

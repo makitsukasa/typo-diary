@@ -148,6 +148,11 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
   font-size:12px;letter-spacing:.08em;opacity:0;transition:.25s;pointer-events:none;
 }
 .toast.show{opacity:1}
+.backup-bar{display:flex;gap:8px;align-items:center;padding:0 14px 4px}
+.backup-bar button{color:var(--dim);font-size:12px;min-height:36px;padding:0 8px;border-radius:16px;background:rgba(255,255,255,.05)}
+.backup-bar button:disabled{opacity:.35;cursor:default}
+#storage-status{font-size:11px;color:#e0aa84;line-height:1.5;padding:0 14px;white-space:normal}
+#storage-status:empty{display:none}
 </style>
 </head>
 <body>
@@ -157,6 +162,13 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
     <h1>日記</h1>
     <span id="count" class="tb-title"></span>
   </header>
+  <div class="backup-bar">
+    <button id="btn-backup">バックアップ</button>
+    <button id="btn-import">読み込む</button>
+    <button id="btn-recovery" hidden>復旧前のデータ</button>
+    <input id="backup-file" type="file" accept=".json,application/json" hidden>
+  </div>
+  <p id="storage-status" role="status"></p>
   <div id="grid" class="grid"></div>
   <p id="empty" class="empty">まだ一枚もありません<br>＋ から書きはじめる</p>
   <button id="btn-new" class="fab" aria-label="新規">＋</button>
@@ -199,7 +211,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
   </div>
 </section>
 
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status"></div>
 
 <script>
 'use strict';
@@ -236,28 +248,146 @@ var PLACEHOLDER = 'ことば';
 
 /* ---------- store ---------- */
 var entries = [];
-
-// 1枚に単語を何個でも置けるようにした際の旧データ(1枚=1単語)の読み替え
+var rawAtLoad = null, storageBlocked = false, storageReadable = false;
+var BACKUP_FORMAT = 'typo-diary-backup';
+var RECOVERY_KEY = KEY + '/recovery';
+function object(v){ return v !== null && typeof v === 'object' && !Array.isArray(v); }
+function num(v, min, max){ return Number.isFinite(v) && v >= min && v <= max; }
+function index(v, max){ return Number.isInteger(v) && v >= 0 && v < max; }
+function opt(v, d){ return v == null ? d : v; }
+// Read old one-word cards without changing their saved bytes.
 function migrate(e){
-  if(e && e.items) return e;
+  if(!object(e)) throw Error('invalid entry');
+  if(Object.hasOwn(e, 'items')) return e;
   return {
-    id: e.id, ts: e.ts, theme: e.theme || 0, stamp: e.stamp !== false,
-    items: [{
-      text: e.text || '', font: e.font || 0, size: e.size || 34,
-      x: e.x != null ? e.x : .5, y: e.y != null ? e.y : .5,
-      rot: e.rot || 0, vertical: !!e.vertical, bold: !!e.bold
-    }]
+    id:e.id, ts:e.ts, theme:opt(e.theme,0), stamp:opt(e.stamp,true),
+    items:[{text:opt(e.text,''), font:opt(e.font,0), size:opt(e.size,34),
+      x:opt(e.x,.5), y:opt(e.y,.5), rot:opt(e.rot,0),
+      vertical:opt(e.vertical,false), bold:opt(e.bold,false)}]
   };
 }
+function validateEntries(value){
+  if(!Array.isArray(value)) throw Error('invalid entries');
+  var ids = new Set();
+  return value.map(function(raw){
+    var e = migrate(raw);
+    if(typeof e.id !== 'string' || !e.id || ids.has(e.id) ||
+      !num(e.ts,0,8640000000000000) || !index(e.theme,THEMES.length) ||
+      typeof e.stamp !== 'boolean' || !Array.isArray(e.items) || !e.items.length) throw Error('invalid entry');
+    ids.add(e.id);
+    var items = e.items.map(function(it){
+      if(!object(it) || typeof it.text !== 'string' || !index(it.font,FONTS.length) ||
+        !num(it.size,1,10000) || !num(it.x,0,1) || !num(it.y,0,1) ||
+        !Number.isFinite(it.rot) || typeof it.vertical !== 'boolean' || typeof it.bold !== 'boolean')
+        throw Error('invalid word');
+      return {text:it.text,font:it.font,size:it.size,x:it.x,y:it.y,rot:it.rot,vertical:it.vertical,bold:it.bold};
+    });
+    return {id:e.id,ts:e.ts,theme:e.theme,stamp:e.stamp,items:items};
+  }).sort(function(a,b){ return b.ts-a.ts; });
+}
+function showStorageState(message){
+  $('#storage-status').textContent = message || '';
+  $('#btn-new').disabled = storageBlocked;
+  $('#btn-backup').disabled = !storageReadable;
+  $('#btn-import').disabled = !storageReadable;
+  try { $('#btn-recovery').hidden = localStorage.getItem(RECOVERY_KEY) === null; } catch(e) {}
+}
 function load(){
-  try { entries = JSON.parse(localStorage.getItem(KEY) || '[]').map(migrate); }
-  catch(e){ entries = []; }
-  entries.sort(function(a,b){ return b.ts - a.ts; });
+  try {
+    rawAtLoad = localStorage.getItem(KEY);
+    storageReadable = true;
+    entries = validateEntries(JSON.parse(rawAtLoad === null ? '[]' : rawAtLoad));
+    showStorageState('');
+  } catch(e){
+    storageBlocked = true;
+    entries = [];
+    showStorageState(storageReadable ?
+      '保存データを読めません。元データは変更していません。バックアップしてから正常なJSONを読み込めます。' :
+      'ブラウザの保存領域を開けません。ブラウザ設定を確認してください。');
+  }
 }
-function save(){
-  try { localStorage.setItem(KEY, JSON.stringify(entries)); }
-  catch(e){ toast('保存できませんでした'); }
+function persist(next, recovering){
+  if(storageBlocked && !recovering) return false;
+  try {
+    var current = localStorage.getItem(KEY);
+    if(current !== rawAtLoad){
+      showStorageState('別の画面で保存されました。内容を確認して再読み込みしてください。');
+      toast('別の画面で更新されました。保存していません');
+      return false;
+    }
+    // If a malformed original is being replaced with a validated backup, keep
+    // its exact bytes under a separate key. No original or recovery is replaced
+    // if this preservation fails, including on quota exhaustion.
+    if(recovering){
+      var prev = localStorage.getItem(RECOVERY_KEY);
+      if(prev !== null && prev !== current) throw Error('recovery already preserved');
+      if(current !== null && prev === null) localStorage.setItem(RECOVERY_KEY,current);
+    }
+    // Validate before touching localStorage, then publish the new state only on success.
+    next = validateEntries(next);
+    var encoded = JSON.stringify(next);
+    localStorage.setItem(KEY,encoded);
+    rawAtLoad = encoded;
+    entries = next;
+    storageBlocked = false;
+    storageReadable = true;
+    showStorageState(recovering?'元データは復旧用に保管しました。':'');
+    return true;
+  } catch(e){ toast('保存できませんでした。元データは保持されています'); return false; }
 }
+function downloadJson(text,name){
+  var url = URL.createObjectURL(new Blob([text],{type:'application/json'}));
+  var a = document.createElement('a'); a.href=url; a.download=name;
+  a.style.display='none';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url);},30000);
+}
+$('#btn-backup').addEventListener('click',function(){
+  if(!storageReadable) return;
+  try{
+    // Read the latest saved bytes, rather than a potentially stale tab.
+    var saved = localStorage.getItem(KEY);
+    var date = new Date().toISOString().slice(0,10);
+    try {
+      var value = validateEntries(JSON.parse(saved === null ? '[]' : saved));
+      downloadJson(JSON.stringify({format:BACKUP_FORMAT,version:1,entries:value},null,2),'typo-diary-'+date+'.json');
+    } catch(e){
+      downloadJson(saved === null ? '' : saved,'typo-diary-recovery-'+date+'.json');
+    }
+  } catch(e){ toast('バックアップを作れませんでした'); }
+});
+$('#btn-recovery').addEventListener('click',function(){
+  try { var raw=localStorage.getItem(RECOVERY_KEY); if(raw!==null) downloadJson(raw,'typo-diary-recovery.json'); }
+  catch(e){ toast('復旧前のデータを読み出せませんでした'); }
+});
+$('#btn-import').addEventListener('click',function(){ $('#backup-file').click(); });
+$('#backup-file').addEventListener('change',async function(ev){
+  var file = ev.target.files[0]; ev.target.value='';
+  if(!file) return;
+  try {
+    if(file.size > 20*1024*1024) throw Error('too large');
+    var data = JSON.parse(await file.text());
+    // Also accept raw v1 arrays from the original prototype.
+    if(!Array.isArray(data)){
+      if(!object(data) || data.format!==BACKUP_FORMAT || data.version!==1) throw Error('unknown format');
+      data=data.entries;
+    }
+    var incoming=validateEntries(data);
+    var recovering=storageBlocked && storageReadable;
+    if(recovering && !incoming.length){ toast('復旧には日記を含むバックアップが必要です'); return; }
+    var next=entries.slice(), byId=new Map(entries.map(function(e){return [e.id,e];}));
+    for(var e of incoming){
+      if(byId.has(e.id)){
+        if(JSON.stringify(byId.get(e.id))!==JSON.stringify(e)){
+          toast('同じIDで異なる日記があります。何も変更していません');return;
+        }
+      } else { next.push(e); byId.set(e.id,e); }
+    }
+    if(recovering && !window.confirm('読めない元データを復旧用に保管した上で、このバックアップから復旧しますか？')) return;
+    if(!recovering && next.length===entries.length){ toast('新しく追加する日記はありません');return; }
+    if(!persist(next,recovering)) return;
+    renderGrid(); toast('読み込みました（合計 '+entries.length+'枚）');
+  } catch(e){ toast('形式が正しくありません。何も変更していません'); }
+});
 function newItem(x, y){
   return {text:'', font:0, size:34, x:x != null ? x : .5, y:y != null ? y : .5,
           rot:0, vertical:false, bold:false};
@@ -608,12 +738,13 @@ $('#btn-new').addEventListener('click', function(){ openEditor(newEntry(), -1); 
 $('#btn-cancel').addEventListener('click', function(){ endEdit(); cur = null; show('view-grid'); });
 $('#btn-save').addEventListener('click', function(){
   endEdit();
-  cur.items = cur.items.filter(function(it){ return it.text.trim(); });
-  if(!cur.items.length){ cur = null; show('view-grid'); toast('白紙のまま閉じました'); return; }
-  if(curIndex >= 0) entries[curIndex] = cur;
-  else entries.unshift(cur);
-  entries.sort(function(a,b){ return b.ts - a.ts; });
-  save(); renderGrid(); show('view-grid');
+  var completed = {...cur,items:cur.items.filter(function(it){ return it.text.trim(); })};
+  if(!completed.items.length){ cur = null; show('view-grid'); toast('白紙のまま閉じました'); return; }
+  var next = entries.slice();
+  if(curIndex >= 0) next[curIndex] = completed;
+  else next.unshift(completed);
+  if(!persist(next,false)) return;
+  renderGrid(); show('view-grid');
   cur = null;
 });
 
@@ -662,8 +793,10 @@ $('#btn-del').addEventListener('click', function(){
     haptic();
     return;
   }
-  entries.splice(viewIndex, 1);
-  save(); renderGrid(); disarm();
+  var next = entries.slice();
+  next.splice(viewIndex, 1);
+  if(!persist(next,false)){ disarm(); return; }
+  renderGrid(); disarm();
   if(!entries.length){ show('view-grid'); return; }
   openViewer(Math.min(viewIndex, entries.length - 1));
 });
