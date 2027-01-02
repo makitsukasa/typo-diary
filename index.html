@@ -11,7 +11,6 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link id="diary-fonts" rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=DotGothic16&family=Hachi+Maru+Pop&family=Kaisei+Decol&family=Reggae+One&family=RocknRoll+One&family=Shippori+Mincho:wght@400;700&family=Stick&family=Train+One&family=Yusei+Magic&family=Zen+Kaku+Gothic+New:wght@400;700;900&family=Zen+Old+Mincho:wght@400;700;900&display=swap">
 <style>
 :root{
   --bg:#15130f; --fg:#efe9dc; --dim:#8d8778;
@@ -44,12 +43,12 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 
 .grid{
   flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;
-  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:max-content;gap:6px;
   padding:2px 6px calc(var(--safe-b) + 96px);align-content:start;
 }
-@media (min-width:560px){.grid{grid-template-columns:repeat(4,1fr)}}
-@media (min-width:820px){.grid{grid-template-columns:repeat(6,1fr)}}
-.cell{position:relative;aspect-ratio:3/4;overflow:hidden;border-radius:3px;background:#000;padding:0}
+@media (min-width:560px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (min-width:820px){.grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+.cell{position:relative;width:100%;align-self:start;aspect-ratio:3/4;overflow:hidden;border-radius:3px;background:#000;padding:0}
 .cell:active{opacity:.7}
 .month-sep{
   grid-column:1/-1;padding:22px 4px 8px;font-size:11px;color:var(--dim);
@@ -117,6 +116,12 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .tool.on{color:var(--fg);background:rgba(255,255,255,.16)}
 .tool.add{color:var(--fg);background:rgba(255,255,255,.12)}
 .tool:active{transform:scale(.94)}
+.ink-tool{display:inline-flex;align-items:center;gap:5px;min-height:32px}
+.ink-tool input{appearance:none;-webkit-appearance:none;width:25px;height:23px;padding:1px;border:1px solid rgba(255,255,255,.28);border-radius:5px;background:transparent;cursor:pointer}
+.ink-tool input::-webkit-color-swatch-wrapper{padding:0}
+.ink-tool input::-webkit-color-swatch{border:0;border-radius:3px}
+.ink-tool input::-moz-color-swatch{border:0;border-radius:3px}
+.tool:disabled{opacity:.35;cursor:default}
 .hint{
   text-align:center;font-size:10px;color:var(--dim);letter-spacing:.08em;
   padding:8px 14px 0;min-height:24px;line-height:1.6;
@@ -191,6 +196,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
       <button id="t-add" class="tool add">＋ことば</button>
       <button id="t-vertical" class="tool">縦書き</button>
       <button id="t-weight" class="tool">太く</button>
+      <label class="tool ink-tool" for="t-ink">文字色 <input id="t-ink" type="color" aria-label="選択したことばの文字色"></label>
+      <button id="t-ink-reset" class="tool" disabled>配色に戻す</button>
       <button id="t-del" class="tool">けす</button>
       <button id="t-stamp" class="tool">日付</button>
     </div>
@@ -249,6 +256,52 @@ var KEY = 'typo-diary/v1';
 var HINT_DEFAULT = 'タップで選ぶ・もう一度で書く・ドラッグで動かす・つまんで大きさと傾き';
 var PLACEHOLDER = 'ことば';
 
+// Load a font family stylesheet only when an actual card or visible font chip
+// needs it. Google URLs contain family/weight only, never diary content.
+var fontLinks=new Map();
+var weightedFonts={'Zen Old Mincho':':wght@400;700;900','Shippori Mincho':':wght@400;700','Zen Kaku Gothic New':':wght@400;700;900'};
+function ensureFontStyles(i){
+  var name=bareFamily(FONTS[i].f.split(',')[0]);
+  if(fontLinks.has(name)) return fontLinks.get(name).promise;
+  var link=document.createElement('link'),record={link:link,index:i,status:'loading'};
+  link.rel='stylesheet';link.crossOrigin='anonymous';link.dataset.fontFamily=name;
+  link.href='https://fonts.googleapis.com/css2?family='+encodeURIComponent(name).replace(/%20/g,'+')+(weightedFonts[name]||'')+'&display=swap';
+  record.promise=new Promise(function(resolve){
+    link.onload=function(){record.status='ready';resolve(true)};
+    link.onerror=function(){record.status='error';resolve(false)};
+  });
+  fontLinks.set(name,record);
+  document.head.appendChild(link);
+  return record.promise;
+}
+function ensureEntryFonts(e){
+  var fonts=new Set(e.items.map(function(it){return it.font;}));
+  if(e.stamp) fonts.add(8); // Stick, the stamp's typeface
+  return Promise.all(Array.from(fonts).map(ensureFontStyles));
+}
+window.addEventListener('online',function(){
+  Array.from(fontLinks.entries()).forEach(function(pair){
+    if(pair[1].status==='error'){pair[1].link.remove();fontLinks.delete(pair[0]);ensureFontStyles(pair[1].index);}
+  });
+});
+function fontObserver(root,rootMargin){
+  if(!('IntersectionObserver' in window)) return null;
+  return new IntersectionObserver(function(changes,observer){
+    changes.forEach(function(change){
+      if(!change.isIntersecting) return;
+      var target=change.target;
+      if(target.diaryEntry) ensureEntryFonts(target.diaryEntry);
+      else ensureFontStyles(target.diaryFont);
+      observer.unobserve(target);
+    });
+  },{root:root,rootMargin:rootMargin});
+}
+function watchEntryFonts(target,e,observer){
+  if(!observer){ensureEntryFonts(e);return}
+  target.diaryEntry=e;observer.observe(target);
+}
+var gridFontObserver=null,viewerFontObserver=null,stripFontObserver=null;
+
 /* ---------- store ---------- */
 var entries = [];
 var rawAtLoad = null, storageBlocked = false, storageReadable = false;
@@ -266,7 +319,7 @@ function migrate(e){
     id:e.id, ts:e.ts, theme:opt(e.theme,0), stamp:opt(e.stamp,true),
     items:[{text:opt(e.text,''), font:opt(e.font,0), size:opt(e.size,34),
       x:opt(e.x,.5), y:opt(e.y,.5), rot:opt(e.rot,0),
-      vertical:opt(e.vertical,false), bold:opt(e.bold,false)}]
+      vertical:opt(e.vertical,false), bold:opt(e.bold,false), color:opt(e.color,null)}]
   };
 }
 function validateEntries(value){
@@ -281,9 +334,10 @@ function validateEntries(value){
     var items = e.items.map(function(it){
       if(!object(it) || typeof it.text !== 'string' || !index(it.font,FONTS.length) ||
         !num(it.size,1,10000) || !num(it.x,0,1) || !num(it.y,0,1) ||
-        !Number.isFinite(it.rot) || typeof it.vertical !== 'boolean' || typeof it.bold !== 'boolean')
+        !Number.isFinite(it.rot) || typeof it.vertical !== 'boolean' || typeof it.bold !== 'boolean' ||
+        (it.color != null && (typeof it.color!=='string' || !/^#[0-9a-f]{6}$/i.test(it.color))))
         throw Error('invalid word');
-      return {text:it.text,font:it.font,size:it.size,x:it.x,y:it.y,rot:it.rot,vertical:it.vertical,bold:it.bold};
+      return {text:it.text,font:it.font,size:it.size,x:it.x,y:it.y,rot:it.rot,vertical:it.vertical,bold:it.bold,color:it.color==null?null:it.color.toLowerCase()};
     });
     return {id:e.id,ts:e.ts,theme:e.theme,stamp:e.stamp,items:items};
   }).sort(function(a,b){ return b.ts-a.ts; });
@@ -393,7 +447,7 @@ $('#backup-file').addEventListener('change',async function(ev){
 });
 function newItem(x, y){
   return {text:'', font:0, size:34, x:x != null ? x : .5, y:y != null ? y : .5,
-          rot:0, vertical:false, bold:false};
+          rot:0, vertical:false, bold:false, color:null};
 }
 function newEntry(){
   return {
@@ -416,9 +470,11 @@ function styleItem(el, it, selected, editing){
   el.style.fontFamily = FONTS[it.font].f;
   el.style.fontWeight = it.bold ? 700 : FONTS[it.font].w;
   el.style.fontSize = it.size + 'px';
+  el.style.color = it.color || '';
 }
 // sel < 0 なら目印なし (サムネイル・閲覧)
-function renderCard(card, e, sel, editing){
+function renderCard(card, e, sel, editing, loadFonts){
+  if(loadFonts!==false) ensureEntryFonts(e);
   var th = THEMES[e.theme];
   card.style.background = th.bg;
   card.style.color = th.fg;
@@ -436,10 +492,10 @@ function renderCard(card, e, sel, editing){
     st.textContent = stampOf(e.ts);
   } else if(st){ st.remove(); }
 }
-function newCard(e){
+function newCard(e,deferFonts){
   var c = document.createElement('div');
   c.className = 'card';
-  renderCard(c, e, -1, false);
+  renderCard(c, e, -1, false,!deferFonts);
   return c;
 }
 function pad(n){ return String(n).padStart(2,'0'); }
@@ -454,6 +510,8 @@ function show(id){
 /* ---------- grid ---------- */
 function renderGrid(){
   var g = $('#grid');
+  if(gridFontObserver) gridFontObserver.disconnect();
+  gridFontObserver=fontObserver(g,'140px 0px');
   g.textContent = '';
   $('#empty').style.display = entries.length ? 'none' : 'grid';
   $('#count').textContent = entries.length ? entries.length + '枚' : '';
@@ -472,10 +530,11 @@ function renderGrid(){
     cell.style.background = THEMES[e.theme].bg;
     var holder = document.createElement('div');
     holder.className = 'thumb';
-    holder.appendChild(newCard(e));
+    holder.appendChild(newCard(e,true));
     cell.appendChild(holder);
     cell.addEventListener('click', function(){ openViewer(i); });
     g.appendChild(cell);
+    watchEntryFonts(cell,e,gridFontObserver);
   });
   requestAnimationFrame(fitThumbs);
 }
@@ -527,6 +586,8 @@ function syncEditor(isEditing){
   $('#t-vertical').classList.toggle('on', item().vertical);
   $('#t-weight').classList.toggle('on', item().bold);
   $('#t-stamp').classList.toggle('on', cur.stamp);
+  $('#t-ink').value=item().color||THEMES[cur.theme].fg;
+  $('#t-ink-reset').disabled=item().color==null;
   if(!ed) hint(cur.items.length > 1
     ? HINT_DEFAULT + '（' + cur.items.length + 'つ）'
     : HINT_DEFAULT);
@@ -563,6 +624,7 @@ function fitStage(){
 function buildStrips(){
   var fs = $('#fontstrip');
   if(!fs.childElementCount){
+    stripFontObserver=fontObserver(fs,'0px 40px');
     FONTS.forEach(function(f, i){
       var b = document.createElement('button');
       b.className = 'chip';
@@ -570,6 +632,7 @@ function buildStrips(){
       b.textContent = f.s;
       b.addEventListener('click', function(){ item().font = i; syncEditor(); haptic(); });
       fs.appendChild(b);
+      if(stripFontObserver){b.diaryFont=i;stripFontObserver.observe(b);}else ensureFontStyles(i);
     });
   }
   var pl = $('#palette');
@@ -736,6 +799,8 @@ $('#t-del').addEventListener('click', delItem);
 $('#t-vertical').addEventListener('click', function(){ item().vertical = !item().vertical; syncEditor(); haptic(); });
 $('#t-weight').addEventListener('click', function(){ item().bold = !item().bold; syncEditor(); haptic(); });
 $('#t-stamp').addEventListener('click', function(){ cur.stamp = !cur.stamp; syncEditor(); haptic(); });
+$('#t-ink').addEventListener('input',function(){item().color=this.value;syncEditor();});
+$('#t-ink-reset').addEventListener('click',function(){item().color=null;syncEditor();haptic();});
 
 $('#btn-new').addEventListener('click', function(){ openEditor(newEntry(), -1); });
 $('#btn-cancel').addEventListener('click', function(){ endEdit(); cur = null; show('view-grid'); });
@@ -756,12 +821,15 @@ var viewIndex = 0;
 function openViewer(i){
   viewIndex = i;
   var pager = $('#pager');
+  if(viewerFontObserver) viewerFontObserver.disconnect();
+  viewerFontObserver=fontObserver(pager,'0px 120px');
   pager.textContent = '';
   entries.forEach(function(e){
     var pg = document.createElement('div');
     pg.className = 'page';
-    pg.appendChild(newCard(e));
+    pg.appendChild(newCard(e,true));
     pager.appendChild(pg);
+    watchEntryFonts(pg,e,viewerFontObserver);
   });
   show('view-viewer');
   requestAnimationFrame(function(){
@@ -778,6 +846,7 @@ $('#pager').addEventListener('scroll', function(){
 });
 function updateViewerDate(){
   var e = entries[viewIndex];
+  if(e) ensureEntryFonts(e);
   $('#viewer-date').textContent = e ? stampOf(e.ts) : '';
 }
 $('#btn-back').addEventListener('click', function(){ disarm(); show('view-grid'); });
@@ -854,6 +923,8 @@ function blobDataURL(blob){
 }
 async function embeddedFontCSS(cards){
   if(!document.fonts) return '';
+  // Newly needed family CSS must be loaded before inspecting FontFaceSet.
+  await Promise.all(cards.map(ensureEntryFonts));
   var uses=fontUses(cards);
   // The font stylesheet normally supplies unicode-range subsets. Load only
   // the family/weight/text already displayed in the card, through browser's
@@ -869,9 +940,11 @@ async function embeddedFontCSS(cards){
     });
   });
   if(!loaded.length) return '';
-  var sheet=$('#diary-fonts').sheet;
-  if(!sheet) throw Error('font stylesheet unavailable');
-  var rules=Array.from(sheet.cssRules).filter(function(rule){
+  var rules=Array.from(fontLinks.values()).filter(function(record){return !!record.link.sheet;}).flatMap(function(record){
+    var sheet=record.link.sheet;
+    return Array.from(sheet.cssRules).map(function(rule){return {rule:rule,href:sheet.href};});
+  }).filter(function(entry){
+    var rule=entry.rule;
     return rule.type===CSSRule.FONT_FACE_RULE && loaded.some(function(f){
       var style=rule.style;
       return bareFamily(f.family)===bareFamily(style.getPropertyValue('font-family')) &&
@@ -882,11 +955,11 @@ async function embeddedFontCSS(cards){
   });
   if(!rules.length) throw Error('font unavailable');
   var cache=new Map(), result=[];
-  for(var rule of rules){
-    var css=rule.cssText;
+  for(var entry of rules){
+    var css=entry.rule.cssText;
     var sources=Array.from(css.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/g));
     for(var src of sources){
-      var url=new URL(src[1]||src[2]||src[3],sheet.href);
+      var url=new URL(src[1]||src[2]||src[3],entry.href);
       if(url.protocol!=='https:' || url.hostname!=='fonts.gstatic.com') throw Error('unexpected font source');
       if(!cache.has(url.href)){
         var resp=await fetch(url.href,{mode:'cors',credentials:'omit'});
@@ -927,7 +1000,7 @@ async function rasterizeCards(cards,month){
   style.textContent=exportCardRules()+'\n'+await embeddedFontCSS(cards);
   holder.appendChild(style);
   cards.forEach(function(e,i){
-    var card=newCard(e);
+    var card=newCard(e,true);
     card.style.position='absolute';
     card.style.left=(i%cols)*SW+'px';
     card.style.top=Math.floor(i/cols)*SH+'px';
@@ -992,6 +1065,7 @@ function hint(msg){ $('#hint').textContent = msg; }
 function haptic(){ if(navigator.vibrate) navigator.vibrate(8); }
 
 document.addEventListener('gesturestart', function(e){ e.preventDefault(); });
+ensureFontStyles(2); // UI text only; no other families until needed
 load();
 renderGrid();
 if('serviceWorker' in navigator && location.protocol.indexOf('http') === 0){

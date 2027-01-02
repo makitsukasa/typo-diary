@@ -35,6 +35,10 @@ const fixture=[entry('january2',new Date(2027,0,2,9).getTime(),3,[word('雨の�
     await send('Page.addScriptToEvaluateOnNewDocument',{source:'if(location.protocol==="http:"&&!sessionStorage.seeded){localStorage.setItem('+JSON.stringify(key)+','+JSON.stringify(JSON.stringify(fixture))+');sessionStorage.seeded="yes";}'});
     await send('Page.navigate',{url});
     await wait(()=>evaluate('document.querySelectorAll(".cell").length===3'));
+    await wait(()=>evaluate('fontLinks.has("Zen Old Mincho")&&fontLinks.has("Stick")'));
+    const initialFonts=await evaluate('Array.from(fontLinks.keys()).sort()');
+    assert.deepEqual(initialFonts,['Stick','Zen Kaku Gothic New','Zen Old Mincho']);
+    console.log('PASS only UI + used visible card family styles initially',initialFonts);
     await evaluate('document.querySelector(".cell").click()');
     await wait(()=>evaluate('document.querySelector("#view-viewer").classList.contains("is-active")'));
     const layout=await evaluate('Array.from(document.querySelectorAll(".viewer-bar button")).map(b=>{let q=b.getBoundingClientRect();return [q.left,q.right,q.top,q.bottom]})');
@@ -64,8 +68,25 @@ const fixture=[entry('january2',new Date(2027,0,2,9).getTime(),3,[word('雨の�
     const resemblance=await evaluate('(async()=>{let masks=[];for(const data of '+JSON.stringify([shot,month.data])+'){let img=new Image();img.src="data:image/png;base64,"+data;await img.decode();let c=document.createElement("canvas");c.width=360;c.height=480;let ctx=c.getContext("2d");ctx.drawImage(img,0,0);let a=ctx.getImageData(0,0,360,480).data,m=[];for(let i=0;i<a.length;i+=4)m.push(a[i]>90&&a[i+1]>90&&a[i+2]>90);masks.push(m);}let union=0,both=0;for(let i=0;i<masks[0].length;i++){if(masks[0][i]||masks[1][i])union++;if(masks[0][i]&&masks[1][i])both++;}return {union,both,ratio:both/union};})()');
     console.log('PNG vs DOM glyph overlap',JSON.stringify(resemblance));assert.ok(resemblance.ratio>.80,'card geometry diverged');
     // Actual entry through UI, including an IME-style input and save, then PNG.
-    await evaluate('document.querySelector("#btn-back").click();document.querySelector("#btn-new").click();focusText();document.querySelector("#ghost").value="試験";document.querySelector("#ghost").dispatchEvent(new Event("input"));document.querySelector("#btn-save").click()');
+    await evaluate('document.querySelector("#btn-back").click();document.querySelector("#btn-new").click();focusText();document.querySelector("#ghost").value="試験";document.querySelector("#ghost").dispatchEvent(new Event("input"));document.querySelector("#t-ink").value="#ff5500";document.querySelector("#t-ink").dispatchEvent(new Event("input"));document.querySelector("#t-add").click();document.querySelector("#ghost").value="二つ目";document.querySelector("#ghost").dispatchEvent(new Event("input"));document.querySelector("#fontstrip .chip:nth-child(12)").click()');
+    assert.ok(await evaluate('fontLinks.has("Train One")'));
+    assert.deepEqual(await evaluate('cur.items.map(it=>it.color)'),['#ff5500',null]);
+    // A native color input value is per word, not a whole-card theme.
+    const word0=await evaluate('(()=>{let r=document.querySelector("#stage .tx[data-i=\\\"0\\\"]").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+    await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,x:word0.x,y:word0.y});
+    await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:word0.x,y:word0.y});
+    const selected=await evaluate('sel');assert.equal(selected,0);
+    assert.equal(await evaluate('document.querySelector("#t-ink").value'),'#ff5500');
+    await evaluate('document.querySelector("#t-ink-reset").click()');assert.equal(await evaluate('cur.items[0].color'),null);
+    await evaluate('document.querySelector("#t-ink").value="#ff5500";document.querySelector("#t-ink").dispatchEvent(new Event("input"));document.querySelector("#palette .swatch:nth-child(2)").click();document.querySelector("#btn-save").click()');
+    console.log('PASS add another word, select font lazily, word-specific ink reset and preserved on theme changes');
     await wait(()=>evaluate('document.querySelectorAll(".cell").length===4'));
+    const saved=await evaluate('JSON.parse(localStorage.getItem('+JSON.stringify(key)+')).find(e=>e.items.some(it=>it.text==="試験"))');assert.deepEqual(saved.items.map(it=>it.color),['#ff5500',null]);assert.equal(saved.theme,1);
+    const colorPixels=await evaluate('(async()=>{let b=await rasterizeCards(entries.filter(e=>e.items.some(it=>it.text==="試験")),false);let img=await createImageBitmap(b);let c=document.createElement("canvas");c.width=360;c.height=480;let ctx=c.getContext("2d");ctx.drawImage(img,0,0,360,480);let a=ctx.getImageData(0,0,360,480).data,n=0;for(let i=0;i<a.length;i+=4)if(a[i]>225&&a[i+1]>60&&a[i+1]<110&&a[i+2]<35)n++;return n;})()');assert.ok(colorPixels>100,'custom ink must reach PNG');
+    const priorColorRaw=await evaluate('localStorage.getItem('+JSON.stringify(key)+')');
+    await evaluate('(()=>{let bad=JSON.parse(localStorage.getItem("typo-diary/v1"));bad[0].items[0].color="red; background: url(x)";let dt=new DataTransfer();dt.items.add(new File([JSON.stringify(bad)],"bad.json",{type:"application/json"}));let input=document.querySelector("#backup-file");input.files=dt.files;input.dispatchEvent(new Event("change"));})()');
+    await wait(()=>evaluate('document.querySelector("#toast").textContent.includes("形式が正しくありません")'));assert.equal(await evaluate('localStorage.getItem('+JSON.stringify(key)+')'),priorColorRaw);
+    console.log('PASS saved optional color, exported real custom-ink pixels, invalid color import rejected without overwriting');
     await evaluate('document.querySelector(".cell").click()');
     await wait(()=>evaluate('document.querySelector("#view-viewer").classList.contains("is-active")'));
     const stamp=await evaluate('stampOf(entries[0].ts).replace(/\\./g,"-")');
@@ -82,6 +103,18 @@ const fixture=[entry('january2',new Date(2027,0,2,9).getTime(),3,[word('雨の�
     const offlineBlob=await evaluate('rasterizeCards(entries.slice(0,1),false).then(b=>({size:b.size,type:b.type}))');
     assert.equal(offlineBlob.type,'image/png');assert.ok(offlineBlob.size>1000);
     console.log('PASS offline shell, saved diary and PNG rendering');
+    // A long archive must not cause a font used only at its bottom to load.
+    await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+    const archive=Array.from({length:40},(_,i)=>entry('archive'+i,new Date(2026,11,31-i,9).getTime(),0,[word('記録'+i,{font:i===39?11:0})],false));
+    // The one-word v0 schema remains readable with no custom color.
+    archive[0]={id:'legacy',ts:new Date(2027,0,1,9).getTime(),theme:0,stamp:false,text:'旧形式',font:0,size:34,x:.5,y:.5,rot:0,vertical:false,bold:false};
+    await evaluate('localStorage.setItem('+JSON.stringify(key)+','+JSON.stringify(JSON.stringify(archive))+')');
+    await send('Page.reload');await wait(()=>evaluate('document.querySelectorAll(".cell").length===40'));
+    await wait(()=>evaluate('fontLinks.has("Zen Old Mincho")'));assert.equal(await evaluate('fontLinks.has("Train One")'),false);
+    const geometry=await evaluate('(()=>{let g=document.querySelector("#grid"),rects=Array.from(g.querySelectorAll(".cell")).map(c=>c.getBoundingClientRect()),overlap=0;for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){let a=rects[i],b=rects[j];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)overlap++;}return {height:g.scrollHeight,view:g.clientHeight,overlap};})()');assert.ok(geometry.height>geometry.view*2);assert.equal(geometry.overlap,0);console.log('PASS archive cards do not overlap',JSON.stringify(geometry));
+    assert.deepEqual(await evaluate('entries[0].items.map(it=>[it.text,it.color])'),[['旧形式',null]]);
+    await evaluate('document.querySelector("#grid").scrollTop=document.querySelector("#grid").scrollHeight');await wait(()=>evaluate('fontLinks.has("Train One")'));
+    console.log('PASS real offscreen archive does not load unused font until scrolled; legacy one-word card imports with inherited ink');
     console.log('PASS mobile viewer layout, real PNG 1080x1440 with glyphs, month 720x480 with only selected month, localStorage intact, real entry save, export failure restores control');
     console.log('Files:',one.file,month.file,JSON.stringify(stats));
     await call('Browser.close').catch(()=>{});
