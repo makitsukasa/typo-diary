@@ -1,4 +1,4 @@
-const CACHE = 'typo-diary-v3';
+const CACHE = 'typo-diary-v4';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
@@ -35,7 +35,7 @@ self.addEventListener('fetch', e => {
   // フォントは重いのでキャッシュ優先
   if (url.hostname === 'fonts.gstatic.com' || url.hostname === 'fonts.googleapis.com') {
     e.respondWith(
-      caches.open(CACHE).then(c => c.match(req)).then(hit => hit || fetch(req).then(res => {
+      caches.open(CACHE).then(c => c.match(req)).then(hit => (hit && !(req.mode === 'cors' && hit.type === 'opaque')) ? hit : fetch(req).then(res => {
         const copy = res.clone();
         if (res.ok || res.type === 'opaque') caches.open(CACHE).then(c => c.put(req, copy));
         return res;

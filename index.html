@@ -11,7 +11,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=DotGothic16&family=Hachi+Maru+Pop&family=Kaisei+Decol&family=Reggae+One&family=RocknRoll+One&family=Shippori+Mincho:wght@400;700&family=Stick&family=Train+One&family=Yusei+Magic&family=Zen+Kaku+Gothic+New:wght@400;700;900&family=Zen+Old+Mincho:wght@400;700;900&display=swap">
+<link id="diary-fonts" rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=DotGothic16&family=Hachi+Maru+Pop&family=Kaisei+Decol&family=Reggae+One&family=RocknRoll+One&family=Shippori+Mincho:wght@400;700&family=Stick&family=Train+One&family=Yusei+Magic&family=Zen+Kaku+Gothic+New:wght@400;700;900&family=Zen+Old+Mincho:wght@400;700;900&display=swap">
 <style>
 :root{
   --bg:#15130f; --fg:#efe9dc; --dim:#8d8778;
@@ -129,10 +129,11 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .pager::-webkit-scrollbar{display:none}
 .page{flex:0 0 100%;scroll-snap-align:center;position:relative}
 .viewer-bar{
-  flex:0 0 auto;display:flex;justify-content:center;gap:10px;
+  flex:0 0 auto;display:flex;justify-content:center;gap:8px;flex-wrap:wrap;
   padding:10px 14px calc(var(--safe-b) + 14px);
 }
-.vbtn{padding:10px 20px;border-radius:22px;background:rgba(255,255,255,.07);font-size:13px;letter-spacing:.1em}
+.vbtn{padding:10px 13px;border-radius:22px;background:rgba(255,255,255,.07);font-size:13px;letter-spacing:.1em}
+.vbtn:disabled{opacity:.35;cursor:default}
 .vbtn.danger{color:#e08a8a}
 .vbtn.danger.armed{background:#7a2b2b;color:#fff}
 
@@ -207,6 +208,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
   <div id="pager" class="pager"></div>
   <div class="viewer-bar">
     <button id="btn-edit" class="vbtn">なおす</button>
+    <button id="btn-png" class="vbtn">PNG</button>
+    <button id="btn-month-png" class="vbtn">月まとめ</button>
     <button id="btn-del" class="vbtn danger">すてる</button>
   </div>
 </section>
@@ -800,6 +803,181 @@ $('#btn-del').addEventListener('click', function(){
   if(!entries.length){ show('view-grid'); return; }
   openViewer(Math.min(viewIndex, entries.length - 1));
 });
+
+
+/* ---------- image export ----------
+ * Reuse the actual card DOM, including vertical writing and transforms.
+ * Inline only the web font faces already loaded by the browser, so fallback
+ * glyphs offline remain the same and no diary text is submitted to a service.
+ */
+function bareFamily(f){ return f.trim().replace(/^['"]|['"]$/g,''); }
+function fontUses(cards){
+  var uses = new Map();
+  function add(family, weight, size, words){
+    var name = bareFamily(family.split(',')[0]);
+    var key = name + ':' + weight;
+    var used = uses.get(key);
+    if(!used){ used = {family: name, weight:weight, size:size, text:''}; uses.set(key,used); }
+    used.text += words;
+  }
+  cards.forEach(function(e){
+    e.items.forEach(function(it){
+      add(FONTS[it.font].f,it.bold ? 700 : FONTS[it.font].w,it.size,it.text||PLACEHOLDER);
+    });
+    if(e.stamp) add('Stick',400,9,stampOf(e.ts));
+  });
+  return Array.from(uses.values());
+}
+function includesWeight(value, weight){
+  var parts=String(value||'400').trim().split(/\s+/).map(function(x){
+    return x === 'normal' ? 400 : x === 'bold' ? 700 : Number(x);
+  });
+  return parts.length===1 ? parts[0]===weight : parts[0]<=weight && weight<=parts[1];
+}
+function rangeContainsText(range, text){
+  // CSS unicode ranges can be intervals or wildcard ranges.
+  var intervals=String(range||'U+0-10FFFF').split(',').map(function(v){
+    var a=v.trim().replace(/^u\+/i,'').split('-');
+    return [parseInt(a[0].replace(/\?/g,'0'),16),parseInt((a[1]||a[0]).replace(/\?/g,'F'),16)];
+  });
+  return Array.from(text).some(function(c){
+    var cp=c.codePointAt(0);
+    return intervals.some(function(i){return cp>=i[0]&&cp<=i[1];});
+  });
+}
+function blobDataURL(blob){
+  return new Promise(function(res,rej){
+    var reader=new FileReader();
+    reader.onload=function(){res(reader.result);};reader.onerror=rej;
+    reader.readAsDataURL(blob);
+  });
+}
+async function embeddedFontCSS(cards){
+  if(!document.fonts) return '';
+  var uses=fontUses(cards);
+  // The font stylesheet normally supplies unicode-range subsets. Load only
+  // the family/weight/text already displayed in the card, through browser's
+  // existing local typography APIs (not a "text=" network query).
+  await Promise.all(uses.map(async function(u){
+    try { await document.fonts.load(u.weight+' '+u.size+'px "'+u.family+'"',u.text); }catch(e){}
+  }));
+  await document.fonts.ready;
+  var loaded=Array.from(document.fonts).filter(function(f){
+    return f.status==='loaded' && uses.some(function(u){
+      // Some one-weight families are synthetically bolded by the browser.
+      return bareFamily(f.family)===u.family && rangeContainsText(f.unicodeRange,u.text);
+    });
+  });
+  if(!loaded.length) return '';
+  var sheet=$('#diary-fonts').sheet;
+  if(!sheet) throw Error('font stylesheet unavailable');
+  var rules=Array.from(sheet.cssRules).filter(function(rule){
+    return rule.type===CSSRule.FONT_FACE_RULE && loaded.some(function(f){
+      var style=rule.style;
+      return bareFamily(f.family)===bareFamily(style.getPropertyValue('font-family')) &&
+        String(f.unicodeRange).toLowerCase().replace(/\s/g,'')===
+          String(style.getPropertyValue('unicode-range')||'U+0-10FFFF').toLowerCase().replace(/\s/g,'') &&
+        includesWeight(style.getPropertyValue('font-weight'),Number(f.weight)||400);
+    });
+  });
+  if(!rules.length) throw Error('font unavailable');
+  var cache=new Map(), result=[];
+  for(var rule of rules){
+    var css=rule.cssText;
+    var sources=Array.from(css.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/g));
+    for(var src of sources){
+      var url=new URL(src[1]||src[2]||src[3],sheet.href);
+      if(url.protocol!=='https:' || url.hostname!=='fonts.gstatic.com') throw Error('unexpected font source');
+      if(!cache.has(url.href)){
+        var resp=await fetch(url.href,{mode:'cors',credentials:'omit'});
+        if(!resp.ok) throw Error('font download failed');
+        cache.set(url.href,await blobDataURL(await resp.blob()));
+      }
+      css=css.replace(src[0],'url("'+cache.get(url.href)+'")');
+    }
+    result.push(css);
+  }
+  return result.join('\n');
+}
+function exportCardRules(){
+  // Take the shared card styles from the same stylesheet as the viewer.
+  var sheet=Array.from(document.styleSheets).find(function(s){return !s.href;});
+  return Array.from(sheet.cssRules).filter(function(rule){
+    return rule.selectorText==='*' || rule.selectorText==='.card' ||
+      (rule.selectorText && rule.selectorText.startsWith('.card '));
+  }).map(function(rule){return rule.cssText;}).join('\n');
+}
+function loadSVG(svg){
+  return new Promise(function(resolve,reject){
+    var image=new Image();
+    image.onload=function(){resolve(image);};image.onerror=reject;
+    image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+  });
+}
+async function rasterizeCards(cards,month){
+  var cols=month ? Math.min(3,cards.length) : 1;
+  var rows=Math.ceil(cards.length/cols), width=SW*cols,height=SH*rows;
+  var scale=month ? Math.min(1,8192/height,Math.sqrt(10000000/(width*height))) : 3;
+  var pixelsX=Math.max(1,Math.floor(width*scale)),pixelsY=Math.max(1,Math.floor(height*scale));
+  var ns='http://www.w3.org/1999/xhtml';
+  var holder=document.createElementNS(ns,'div');
+  holder.setAttribute('lang','ja');
+  holder.setAttribute('style','position:relative;width:'+width+'px;height:'+height+'px;background:#15130f;overflow:hidden;');
+  var style=document.createElementNS(ns,'style');
+  style.textContent=exportCardRules()+'\n'+await embeddedFontCSS(cards);
+  holder.appendChild(style);
+  cards.forEach(function(e,i){
+    var card=newCard(e);
+    card.style.position='absolute';
+    card.style.left=(i%cols)*SW+'px';
+    card.style.top=Math.floor(i/cols)*SH+'px';
+    holder.appendChild(card);
+  });
+  var body=new XMLSerializer().serializeToString(holder);
+  var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+pixelsX+'" height="'+pixelsY+
+    '" viewBox="0 0 '+width+' '+height+'"><foreignObject width="'+width+'" height="'+height+'">'+body+'</foreignObject></svg>';
+  var img=await loadSVG(svg), canvas=document.createElement('canvas');
+  canvas.width=pixelsX;canvas.height=pixelsY;
+  var ctx=canvas.getContext('2d');
+  if(!ctx) throw Error('canvas unavailable');
+  ctx.drawImage(img,0,0,pixelsX,pixelsY);
+  // On engines that cannot render SVG foreignObject into a canvas, don't
+  // report a successful export of a transparent/blank image.
+  if(ctx.getImageData(0,0,1,1).data[3]!==255) throw Error('image rendering not supported');
+  return await new Promise(function(resolve,reject){
+    canvas.toBlob(function(blob){if(blob) resolve(blob); else reject(Error('image unavailable'));},'image/png');
+  });
+}
+function downloadImage(blob,name){
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement('a');a.href=url;a.download=name;
+  a.style.display='none';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url);},30000);
+}
+var exporting=false;
+function withinExportTime(promise){
+  var timer;
+  return Promise.race([promise,new Promise(function(_,reject){timer=setTimeout(function(){reject(Error('image timeout'));},20000);})]).finally(function(){clearTimeout(timer);});
+}
+async function exportImage(month){
+  if(exporting || !entries[viewIndex]) return;
+  var e=entries[viewIndex], selected=month ? entries.filter(function(v){return monthOf(v.ts)===monthOf(e.ts);}) : [e];
+  var snapshot=JSON.parse(JSON.stringify(selected));
+  var date=stampOf(e.ts).replace(/\./g,'-');
+  if(month) date=date.slice(0,7);
+  exporting=true;
+  $('#btn-png').disabled=$('#btn-month-png').disabled=true;
+  disarm();
+  toast('画像を作っています');
+  try{
+    var blob=await withinExportTime(rasterizeCards(snapshot,month));
+    downloadImage(blob,'typo-diary-'+date+'.png');
+    toast('画像を書き出しました');
+  }catch(err){ toast('画像を書き出せませんでした。日記は変更していません'); }
+  finally{ exporting=false; $('#btn-png').disabled=$('#btn-month-png').disabled=false; }
+}
+$('#btn-png').addEventListener('click',function(){exportImage(false);});
+$('#btn-month-png').addEventListener('click',function(){exportImage(true);});
 
 /* ---------- misc ---------- */
 var toastTimer = 0;
